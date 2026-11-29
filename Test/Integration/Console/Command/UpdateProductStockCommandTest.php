@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Yireo\StockManagementCli\Console\Command\UpdateProductStockCommand;
+use Yireo\StockManagementCli\Stock\MsiStockUpdater;
 
 /**
  * @magentoDbIsolation enabled
@@ -230,19 +231,149 @@ class UpdateProductStockCommandTest extends TestCase
             '--source' => 'default',
         ]));
 
-        $objectManager = Bootstrap::getObjectManager();
-        $searchCriteria = $objectManager->create(SearchCriteriaBuilder::class)
-            ->addFilter('sku', self::SKU_A)
-            ->addFilter('source_code', 'default')
-            ->create();
-        $sourceItems = $objectManager->get('Magento\InventoryApi\Api\SourceItemRepositoryInterface')
-            ->getList($searchCriteria)
-            ->getItems();
-
+        $sourceItems = $this->sourceItems(self::SKU_A, 'default');
         self::assertCount(1, $sourceItems);
         $sourceItem = reset($sourceItems);
         self::assertSame(7.0, (float)$sourceItem->getQuantity());
         self::assertSame(1, (int)$sourceItem->getStatus());
+    }
+
+    public function testUpdatesMsiQtyAndLegacyManageStockTogether(): void
+    {
+        $this->skipWithoutMsi();
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            'sku' => self::SKU_A,
+            '--qty' => '6',
+            '--manage_stock' => '0',
+        ]));
+
+        $sourceItems = $this->sourceItems(self::SKU_A, 'default');
+        self::assertCount(1, $sourceItems);
+        self::assertSame(6.0, (float)reset($sourceItems)->getQuantity());
+        $stockItem = $this->stockItem(self::SKU_A);
+        self::assertSame(6.0, (float)$stockItem->getQty());
+        self::assertFalse((bool)$stockItem->getManageStock());
+        self::assertFalse((bool)$stockItem->getUseConfigManageStock());
+    }
+
+    public function testUpdatesNonDefaultMsiSourceOnly(): void
+    {
+        $this->skipWithoutMsi();
+        $this->createSource('stock_cli_test_source');
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            'sku' => self::SKU_A,
+            '--qty' => '8',
+            '--source' => 'stock_cli_test_source',
+        ]));
+
+        $sourceItems = $this->sourceItems(self::SKU_A, 'stock_cli_test_source');
+        self::assertCount(1, $sourceItems);
+        self::assertSame(8.0, (float)reset($sourceItems)->getQuantity());
+        self::assertSame(10.0, (float)$this->stockItem(self::SKU_A)->getQty());
+    }
+
+    public function testRejectsSourceWithoutQty(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::INVALID, $tester->execute([
+            'sku' => self::SKU_A,
+            '--manage_stock' => '0',
+            '--source' => 'default',
+        ]));
+        self::assertTrue((bool)$this->stockItem(self::SKU_A)->getUseConfigManageStock());
+    }
+
+    public function testKeepsProductInStockWithBackordersOnLegacyStock(): void
+    {
+        $this->createProduct('stock-cli-test-backorders', 'Stock CLI backorders', $this->backordersData());
+        $tester = $this->legacyTester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'stock-cli-test-backorders', '--qty' => '0']));
+        $stockItem = $this->stockItem('stock-cli-test-backorders');
+        self::assertSame(0.0, (float)$stockItem->getQty());
+        self::assertTrue((bool)$stockItem->getIsInStock());
+    }
+
+    public function testKeepsProductInStockWithBackordersOnMsi(): void
+    {
+        $this->skipWithoutMsi();
+        $this->createProduct('stock-cli-test-backorders', 'Stock CLI backorders', $this->backordersData());
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'stock-cli-test-backorders', '--qty' => '0']));
+        $sourceItems = $this->sourceItems('stock-cli-test-backorders', 'default');
+        self::assertCount(1, $sourceItems);
+        self::assertSame(1, (int)reset($sourceItems)->getStatus(), 'The source item is out of stock');
+        self::assertTrue((bool)$this->stockItem('stock-cli-test-backorders')->getIsInStock(), 'The stock item is out of stock');
+    }
+
+    public function testUpdatesLegacyStockWhenMsiIsNotAvailable(): void
+    {
+        $tester = $this->legacyTester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => self::SKU_A, '--qty' => '0']));
+        $stockItem = $this->stockItem(self::SKU_A);
+        self::assertSame(0.0, (float)$stockItem->getQty());
+        self::assertFalse((bool)$stockItem->getIsInStock());
+    }
+
+    public function testRejectsSourceWhenMsiIsNotAvailable(): void
+    {
+        $tester = $this->legacyTester();
+
+        self::assertSame(Command::INVALID, $tester->execute(['sku' => self::SKU_A, '--qty' => '1', '--source' => 'default']));
+        self::assertStringContainsString('requires MSI', $tester->getDisplay());
+        self::assertSame(10.0, (float)$this->stockItem(self::SKU_A)->getQty());
+    }
+
+    public function testSkipsMsiQtyForProductTypesWithoutSourceItems(): void
+    {
+        $this->skipWithoutMsi();
+        $this->createProduct('stock-cli-test-grouped', 'Stock CLI grouped', [], 'grouped');
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            'sku' => self::SKU_A . ',stock-cli-test-grouped',
+            '--qty' => '5',
+        ]));
+        self::assertCount(0, $this->sourceItems('stock-cli-test-grouped'));
+        self::assertStringContainsString('stock-cli-test-grouped', $tester->getDisplay());
+        self::assertSame(5.0, (float)$this->stockItem(self::SKU_A)->getQty());
+    }
+
+    public function testMatchesSkusCaseInsensitively(): void
+    {
+        $this->createProduct('Stock-CLI-École', 'Stock CLI école');
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'stock-cli-école', '--qty' => '2']));
+        self::assertStringNotContainsString('SKU not found', $tester->getDisplay());
+        self::assertSame(2.0, (float)$this->stockItem('Stock-CLI-École')->getQty());
+    }
+
+    public function testAllUpdatesProductsWhenConfirmed(): void
+    {
+        $tester = $this->tester();
+        $tester->setInputs(['yes']);
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['--all' => true, '--qty' => '9'], ['interactive' => true]));
+        self::assertSame(9.0, (float)$this->stockItem(self::SKU_A)->getQty());
+        self::assertSame(9.0, (float)$this->stockItem(self::SKU_B)->getQty());
+    }
+
+    public function testUpdatesFoundSkuAndReportsMissingSku(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::FAILURE, $tester->execute(['sku' => self::SKU_A . ',stock-cli-test-missing', '--qty' => '3']));
+        self::assertStringContainsString('Updated stock of ' . self::SKU_A, $tester->getDisplay());
+        self::assertStringContainsString('SKU not found: stock-cli-test-missing', $tester->getDisplay());
+        self::assertSame(3.0, (float)$this->stockItem(self::SKU_A)->getQty());
     }
 
     private function tester(): CommandTester
@@ -250,11 +381,18 @@ class UpdateProductStockCommandTest extends TestCase
         return new CommandTester(Bootstrap::getObjectManager()->create(UpdateProductStockCommand::class));
     }
 
-    private function createProduct(string $sku, string $name): ProductInterface
-    {
+    /**
+     * @param array<string, int|float> $stockData
+     */
+    private function createProduct(
+        string $sku,
+        string $name,
+        array $stockData = [],
+        string $typeId = Type::TYPE_SIMPLE
+    ): ProductInterface {
         $objectManager = Bootstrap::getObjectManager();
         $product = $objectManager->get(ProductInterfaceFactory::class)->create();
-        $product->setTypeId(Type::TYPE_SIMPLE);
+        $product->setTypeId($typeId);
         $product->setAttributeSetId(4);
         $product->setSku($sku);
         $product->setName($name);
@@ -262,15 +400,63 @@ class UpdateProductStockCommandTest extends TestCase
         $product->setStatus(Status::STATUS_ENABLED);
         $product->setVisibility(Visibility::VISIBILITY_BOTH);
         $product->setWebsiteIds([1]);
-        $product->setCustomAttribute('url_key', $sku);
-        $product->setStockData([
+        $product->setCustomAttribute('url_key', 'stock-cli-' . md5($sku));
+        $product->setStockData(array_merge([
             'qty' => 10,
             'is_in_stock' => 1,
             'manage_stock' => 1,
             'use_config_manage_stock' => 1,
-        ]);
+        ], $stockData));
 
         return $objectManager->get(ProductRepositoryInterface::class)->save($product);
+    }
+
+    private function legacyTester(): CommandTester
+    {
+        $msiStockUpdater = $this->createMock(MsiStockUpdater::class);
+        $msiStockUpdater->method('isAvailable')->willReturn(false);
+        $msiStockUpdater->expects($this->never())->method('updateQty');
+
+        return new CommandTester(Bootstrap::getObjectManager()->create(
+            UpdateProductStockCommand::class,
+            ['msiStockUpdater' => $msiStockUpdater]
+        ));
+    }
+
+    /**
+     * @return object[]
+     */
+    private function sourceItems(string $sku, ?string $sourceCode = null): array
+    {
+        $objectManager = Bootstrap::getObjectManager();
+        $searchCriteriaBuilder = $objectManager->create(SearchCriteriaBuilder::class)->addFilter('sku', $sku);
+        if ($sourceCode !== null) {
+            $searchCriteriaBuilder->addFilter('source_code', $sourceCode);
+        }
+
+        return $objectManager->get('Magento\InventoryApi\Api\SourceItemRepositoryInterface')
+            ->getList($searchCriteriaBuilder->create())
+            ->getItems();
+    }
+
+    private function createSource(string $sourceCode): void
+    {
+        $objectManager = Bootstrap::getObjectManager();
+        $source = $objectManager->get('Magento\InventoryApi\Api\Data\SourceInterfaceFactory')->create();
+        $source->setSourceCode($sourceCode);
+        $source->setName($sourceCode);
+        $source->setEnabled(true);
+        $source->setCountryId('NL');
+        $source->setPostcode('1000AA');
+        $objectManager->get('Magento\InventoryApi\Api\SourceRepositoryInterface')->save($source);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function backordersData(): array
+    {
+        return ['backorders' => 1, 'use_config_backorders' => 0];
     }
 
     private function stockItem(string $sku): StockItemInterface
