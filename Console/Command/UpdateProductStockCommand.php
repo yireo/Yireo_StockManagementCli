@@ -83,7 +83,7 @@ class UpdateProductStockCommand extends Command
         $foundSkus = [];
         $failed = false;
         foreach ($this->getProducts($skus) as [$sku, $name, $typeId]) {
-            $foundSkus[] = strtolower($sku);
+            $foundSkus[] = mb_strtolower($sku);
             $label = $this->outputSanitizer->sanitize($sku . ' (' . $name . ')');
 
             $msiQty = $sourceCode !== null && $qty !== null;
@@ -124,7 +124,7 @@ class UpdateProductStockCommand extends Command
             return Command::INVALID;
         }
 
-        $missingSkus = array_filter($skus, fn (string $sku) => !in_array(strtolower($sku), $foundSkus, true));
+        $missingSkus = array_filter($skus, fn (string $sku) => !in_array(mb_strtolower($sku), $foundSkus, true));
         foreach ($missingSkus as $missingSku) {
             $output->writeln('<comment>SKU not found: ' . $this->outputSanitizer->sanitize($missingSku) . '</comment>');
             $failed = true;

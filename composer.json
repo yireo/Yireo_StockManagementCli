@@ -4,6 +4,7 @@
     "description": "Manage the stock of products via the Magento CLI",
     "type": "magento2-module",
     "require": {
+        "ext-mbstring": "*",
         "ext-pcre": "*",
         "magento/framework": "^103.0",
         "magento/module-catalog": "^104.0",
