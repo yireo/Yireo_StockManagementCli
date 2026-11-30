@@ -33,9 +33,6 @@ class CommandRegistrationTest extends TestCase
 
     private function property(object $object, string $name): mixed
     {
-        $property = new ReflectionProperty($object, $name);
-        $property->setAccessible(true);
-
-        return $property->getValue($object);
+        return (new ReflectionProperty(UpdateProductStockCommand::class, $name))->getValue($object);
     }
 }

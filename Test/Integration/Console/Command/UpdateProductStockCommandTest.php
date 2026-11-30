@@ -14,6 +14,7 @@ use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\CatalogInventory\Model\StockRegistryStorage;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Module\Manager as ModuleManager;
+use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -231,9 +232,7 @@ class UpdateProductStockCommandTest extends TestCase
             '--source' => 'default',
         ]));
 
-        $sourceItems = $this->sourceItems(self::SKU_A, 'default');
-        self::assertCount(1, $sourceItems);
-        $sourceItem = reset($sourceItems);
+        $sourceItem = $this->sourceItem(self::SKU_A, 'default');
         self::assertSame(7.0, (float)$sourceItem->getQuantity());
         self::assertSame(1, (int)$sourceItem->getStatus());
     }
@@ -249,9 +248,7 @@ class UpdateProductStockCommandTest extends TestCase
             '--manage_stock' => '0',
         ]));
 
-        $sourceItems = $this->sourceItems(self::SKU_A, 'default');
-        self::assertCount(1, $sourceItems);
-        self::assertSame(6.0, (float)reset($sourceItems)->getQuantity());
+        self::assertSame(6.0, (float)$this->sourceItem(self::SKU_A, 'default')->getQuantity());
         $stockItem = $this->stockItem(self::SKU_A);
         self::assertSame(6.0, (float)$stockItem->getQty());
         self::assertFalse((bool)$stockItem->getManageStock());
@@ -270,9 +267,7 @@ class UpdateProductStockCommandTest extends TestCase
             '--source' => 'stock_cli_test_source',
         ]));
 
-        $sourceItems = $this->sourceItems(self::SKU_A, 'stock_cli_test_source');
-        self::assertCount(1, $sourceItems);
-        self::assertSame(8.0, (float)reset($sourceItems)->getQuantity());
+        self::assertSame(8.0, (float)$this->sourceItem(self::SKU_A, 'stock_cli_test_source')->getQuantity());
         self::assertSame(10.0, (float)$this->stockItem(self::SKU_A)->getQty());
     }
 
@@ -306,9 +301,8 @@ class UpdateProductStockCommandTest extends TestCase
         $tester = $this->tester();
 
         self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'stock-cli-test-backorders', '--qty' => '0']));
-        $sourceItems = $this->sourceItems('stock-cli-test-backorders', 'default');
-        self::assertCount(1, $sourceItems);
-        self::assertSame(1, (int)reset($sourceItems)->getStatus(), 'The source item is out of stock');
+        $sourceItem = $this->sourceItem('stock-cli-test-backorders', 'default');
+        self::assertSame(1, (int)$sourceItem->getStatus(), 'The source item is out of stock');
         self::assertTrue((bool)$this->stockItem('stock-cli-test-backorders')->getIsInStock(), 'The stock item is out of stock');
     }
 
@@ -437,6 +431,18 @@ class UpdateProductStockCommandTest extends TestCase
         return $objectManager->get('Magento\InventoryApi\Api\SourceItemRepositoryInterface')
             ->getList($searchCriteriaBuilder->create())
             ->getItems();
+    }
+
+    private function sourceItem(string $sku, string $sourceCode): SourceItemInterface
+    {
+        $sourceItems = $this->sourceItems($sku, $sourceCode);
+        self::assertCount(1, $sourceItems);
+        $sourceItem = reset($sourceItems);
+        if (!$sourceItem instanceof SourceItemInterface) {
+            self::fail('No source item found for ' . $sku);
+        }
+
+        return $sourceItem;
     }
 
     private function createSource(string $sourceCode): void
