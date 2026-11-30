@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Yireo\StockManagementCli\Test\Unit\Stock;
 
+use Magento\CatalogInventory\Api\Data\StockItemInterface;
+use Magento\CatalogInventory\Api\StockRegistryInterface;
+use Magento\CatalogInventory\Model\StockRegistryStorage;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Module\Manager as ModuleManager;
 use Magento\Framework\ObjectManagerInterface;
@@ -18,6 +21,8 @@ class MsiStockUpdaterTest extends TestCase
 {
     private ObjectManagerInterface&MockObject $objectManager;
     private ModuleManager&MockObject $moduleManager;
+    private StockRegistryInterface&MockObject $stockRegistry;
+    private StockRegistryStorage&MockObject $stockRegistryStorage;
 
     protected function setUp(): void
     {
@@ -27,6 +32,8 @@ class MsiStockUpdaterTest extends TestCase
 
         $this->objectManager = $this->createMock(ObjectManagerInterface::class);
         $this->moduleManager = $this->createMock(ModuleManager::class);
+        $this->stockRegistry = $this->createMock(StockRegistryInterface::class);
+        $this->stockRegistryStorage = $this->createMock(StockRegistryStorage::class);
     }
 
     public function testIsNotAvailableWhenInventoryModuleIsDisabled(): void
@@ -57,8 +64,14 @@ class MsiStockUpdaterTest extends TestCase
      * @dataProvider quantities
      */
     #[DataProvider('quantities')]
-    public function testUpdateQtySavesSourceItem(float $qty, int $status): void
+    public function testUpdateQtySavesSourceItem(float $qty, int $backorders, int $status): void
     {
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getBackorders')->willReturn($backorders);
+        $stockItem->method('getProductId')->willReturn(42);
+        $this->stockRegistry->method('getStockItemBySku')->with('stock-cli-unit')->willReturn($stockItem);
+        $this->stockRegistryStorage->expects($this->once())->method('removeStockItem')->with(42);
+
         $sourceItem = $this->createMock(SourceItemInterface::class);
         $sourceItem->expects($this->once())->method('setSku')->with('stock-cli-unit');
         $sourceItem->expects($this->once())->method('setSourceCode')->with('warehouse');
@@ -77,19 +90,25 @@ class MsiStockUpdaterTest extends TestCase
     }
 
     /**
-     * @return array<string, array{float, int}>
+     * @return array<string, array{float, int, int}>
      */
     public static function quantities(): array
     {
         return [
-            'in stock' => [3.0, SourceItemInterface::STATUS_IN_STOCK],
-            'out of stock' => [0.0, SourceItemInterface::STATUS_OUT_OF_STOCK],
+            'in stock' => [3.0, 0, SourceItemInterface::STATUS_IN_STOCK],
+            'out of stock' => [0.0, 0, SourceItemInterface::STATUS_OUT_OF_STOCK],
+            'out of stock with backorders' => [0.0, 1, SourceItemInterface::STATUS_IN_STOCK],
         ];
     }
 
     private function updater(): MsiStockUpdater
     {
-        return new MsiStockUpdater($this->objectManager, $this->moduleManager);
+        return new MsiStockUpdater(
+            $this->objectManager,
+            $this->moduleManager,
+            $this->stockRegistry,
+            $this->stockRegistryStorage
+        );
     }
 
     private function factory(SourceItemInterface $sourceItem): object

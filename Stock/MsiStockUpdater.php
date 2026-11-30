@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Yireo\StockManagementCli\Stock;
 
+use Magento\CatalogInventory\Api\StockRegistryInterface;
+use Magento\CatalogInventory\Model\StockRegistryStorage;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Module\Manager as ModuleManager;
 use Magento\Framework\ObjectManagerInterface;
@@ -21,7 +23,9 @@ class MsiStockUpdater
 
     public function __construct(
         private readonly ObjectManagerInterface $objectManager,
-        private readonly ModuleManager $moduleManager
+        private readonly ModuleManager $moduleManager,
+        private readonly StockRegistryInterface $stockRegistry,
+        private readonly StockRegistryStorage $stockRegistryStorage
     ) {
     }
 
@@ -39,14 +43,23 @@ class MsiStockUpdater
         $this->objectManager->get(self::SOURCE_REPOSITORY)->get($sourceCode);
     }
 
+    /**
+     * @throws NoSuchEntityException
+     */
     public function updateQty(string $sku, string $sourceCode, float $qty): void
     {
+        $stockItem = $this->stockRegistry->getStockItemBySku($sku);
+        $isInStock = $qty > 0 || $stockItem->getBackorders() > 0;
+
         $sourceItem = $this->objectManager->get(self::SOURCE_ITEM_FACTORY)->create();
         $sourceItem->setSku($sku);
         $sourceItem->setSourceCode($sourceCode);
         $sourceItem->setQuantity($qty);
-        $sourceItem->setStatus($qty > 0 ? self::STATUS_IN_STOCK : self::STATUS_OUT_OF_STOCK);
+        $sourceItem->setStatus($isInStock ? self::STATUS_IN_STOCK : self::STATUS_OUT_OF_STOCK);
 
         $this->objectManager->get(self::SOURCE_ITEMS_SAVE)->execute([$sourceItem]);
+
+        // MSI updates the legacy stock item with a direct query, so the cached stock item is outdated
+        $this->stockRegistryStorage->removeStockItem((int)$stockItem->getProductId());
     }
 }
