@@ -82,13 +82,23 @@ class UpdateProductStockCommand extends Command
 
         $foundSkus = [];
         $failed = false;
-        foreach ($this->getProducts($skus) as [$sku, $name]) {
+        foreach ($this->getProducts($skus) as [$sku, $name, $typeId]) {
             $foundSkus[] = strtolower($sku);
             $label = $this->outputSanitizer->sanitize($sku . ' (' . $name . ')');
 
+            $msiQty = $sourceCode !== null && $qty !== null;
+            if ($msiQty && !$this->msiStockUpdater->isAllowedForProductType($typeId)) {
+                $output->writeln('<comment>Skipping qty of ' . $label . ': product type has no source items</comment>');
+                if ($manageStock === null) {
+                    continue;
+                }
+
+                $msiQty = false;
+            }
+
             try {
-                if ($sourceCode !== null && $qty !== null) {
-                    $this->msiStockUpdater->updateQty($sku, $sourceCode, $qty);
+                if ($msiQty) {
+                    $this->msiStockUpdater->updateQty($sku, (string)$sourceCode, (float)$qty);
                 }
 
                 $legacyQty = $sourceCode === null ? $qty : null;
@@ -208,7 +218,7 @@ class UpdateProductStockCommand extends Command
 
     /**
      * @param string[] $skus
-     * @return Generator<int, array{string, string}>
+     * @return Generator<int, array{string, string, string}>
      */
     private function getProducts(array $skus): Generator
     {
@@ -228,7 +238,7 @@ class UpdateProductStockCommand extends Command
             foreach ($collection->getItems() as $product) {
                 $count++;
                 $lastId = (int)$product->getId();
-                yield [(string)$product->getSku(), (string)$product->getName()];
+                yield [(string)$product->getSku(), (string)$product->getName(), (string)$product->getTypeId()];
             }
         } while ($count === self::PAGE_SIZE);
     }

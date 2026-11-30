@@ -13,6 +13,7 @@
     },
     "require-dev": {
         "magento/module-inventory-api": "^1.2",
+        "magento/module-inventory-configuration-api": "^1.2",
         "phpunit/phpunit": "^9.5 || ^10.5",
         "yireo/magento2-integration-test-helper": "~0.0"
     },

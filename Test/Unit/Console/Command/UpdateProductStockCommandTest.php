@@ -32,6 +32,9 @@ class UpdateProductStockCommandTest extends TestCase
         $this->collectionFactory = $this->createMock(CollectionFactory::class);
         $this->legacyStockUpdater = $this->createMock(LegacyStockUpdater::class);
         $this->msiStockUpdater = $this->createMock(MsiStockUpdater::class);
+        $this->msiStockUpdater->method('isAllowedForProductType')->willReturnCallback(
+            fn (string $typeId): bool => $typeId === 'simple'
+        );
     }
 
     public function testLoadsAllProductsInPages(): void
@@ -116,6 +119,33 @@ class UpdateProductStockCommandTest extends TestCase
         self::assertSame(Command::SUCCESS, $this->tester()->execute(['sku' => 'a', '--qty' => '2', '--source' => ' warehouse ']));
     }
 
+    public function testSkipsMsiQtyForProductTypesWithoutSourceItems(): void
+    {
+        $this->withPages([$this->product(1, 'a'), $this->product(2, 'g', 'grouped')]);
+        $this->msiStockUpdater->method('isAvailable')->willReturn(true);
+        $this->msiStockUpdater->expects($this->once())->method('updateQty')->with('a', 'default', 2.0);
+        $this->legacyStockUpdater->expects($this->never())->method('update');
+
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'a,g', '--qty' => '2']));
+        self::assertStringContainsString('Skipping qty of g (Name g): product type has no source items', $tester->getDisplay());
+        self::assertStringNotContainsString('Updated stock of g', $tester->getDisplay());
+    }
+
+    public function testStillUpdatesManageStockOfProductTypesWithoutSourceItems(): void
+    {
+        $this->withPages([$this->product(2, 'g', 'grouped')]);
+        $this->msiStockUpdater->method('isAvailable')->willReturn(true);
+        $this->msiStockUpdater->expects($this->never())->method('updateQty');
+        $this->legacyStockUpdater->expects($this->once())->method('update')->with('g', null, true)->willReturn(true);
+
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['sku' => 'g', '--qty' => '2', '--manage_stock' => '1']));
+        self::assertStringContainsString('Updated stock of g (Name g)', $tester->getDisplay());
+    }
+
     public function testRejectsSourceWithoutMsi(): void
     {
         $this->msiStockUpdater->method('isAvailable')->willReturn(false);
@@ -196,8 +226,8 @@ class UpdateProductStockCommandTest extends TestCase
         return $collection;
     }
 
-    private function product(int $id, string $sku): DataObject
+    private function product(int $id, string $sku, string $typeId = 'simple'): DataObject
     {
-        return new DataObject(['id' => $id, 'sku' => $sku, 'name' => 'Name ' . $sku, 'type_id' => 'simple']);
+        return new DataObject(['id' => $id, 'sku' => $sku, 'name' => 'Name ' . $sku, 'type_id' => $typeId]);
     }
 }

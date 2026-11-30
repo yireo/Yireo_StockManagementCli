@@ -12,6 +12,7 @@ use Magento\Framework\ObjectManagerInterface;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Magento\InventoryApi\Api\SourceItemsSaveInterface;
 use Magento\InventoryApi\Api\SourceRepositoryInterface;
+use Magento\InventoryConfigurationApi\Model\IsSourceItemManagementAllowedForProductTypeInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -48,6 +49,18 @@ class MsiStockUpdaterTest extends TestCase
         $this->moduleManager->method('isEnabled')->with('Magento_Inventory')->willReturn(true);
 
         self::assertTrue($this->updater()->isAvailable());
+    }
+
+    public function testIsAllowedForProductTypeDelegatesToMsiConfiguration(): void
+    {
+        $isAllowed = $this->createMock(IsSourceItemManagementAllowedForProductTypeInterface::class);
+        $isAllowed->method('execute')->willReturnMap([['simple', true], ['grouped', false]]);
+        $this->objectManager->method('get')
+            ->with(IsSourceItemManagementAllowedForProductTypeInterface::class)
+            ->willReturn($isAllowed);
+
+        self::assertTrue($this->updater()->isAllowedForProductType('simple'));
+        self::assertFalse($this->updater()->isAllowedForProductType('grouped'));
     }
 
     public function testAssertSourceExistsPassesOnNoSuchEntityException(): void

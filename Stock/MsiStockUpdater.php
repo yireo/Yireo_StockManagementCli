@@ -18,6 +18,8 @@ class MsiStockUpdater
     private const SOURCE_ITEMS_SAVE = 'Magento\InventoryApi\Api\SourceItemsSaveInterface';
     private const SOURCE_ITEM_FACTORY = 'Magento\InventoryApi\Api\Data\SourceItemInterfaceFactory';
     private const SOURCE_REPOSITORY = 'Magento\InventoryApi\Api\SourceRepositoryInterface';
+    private const IS_SOURCE_ITEM_MANAGEMENT_ALLOWED =
+        'Magento\InventoryConfigurationApi\Model\IsSourceItemManagementAllowedForProductTypeInterface';
     private const STATUS_IN_STOCK = 1;
     private const STATUS_OUT_OF_STOCK = 0;
 
@@ -33,6 +35,11 @@ class MsiStockUpdater
     {
         return interface_exists(self::SOURCE_ITEMS_SAVE)
             && $this->moduleManager->isEnabled('Magento_Inventory');
+    }
+
+    public function isAllowedForProductType(string $typeId): bool
+    {
+        return (bool)$this->objectManager->get(self::IS_SOURCE_ITEM_MANAGEMENT_ALLOWED)->execute($typeId);
     }
 
     /**
