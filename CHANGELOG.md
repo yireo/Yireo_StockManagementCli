@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 08 December 2026
+### Fixed
+- With MSI and backorders enabled, setting `--qty 0` no longer puts the product out of stock
+- With MSI, `--qty` no longer creates source items for configurable, bundle and grouped products; these are skipped for the quantity update while `--manage_stock` still applies
+- SKUs with non-ASCII characters (like "École") requested in a different case are no longer reported as not found
+
 ## [1.0.0] - 27 November 2026
 ### Added
 - `--source` option to update the quantity of a specific MSI source (default: `default`) when Magento_Inventory is enabled

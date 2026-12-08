@@ -1,6 +1,6 @@
 {
     "name": "yireo/module-stock-management-cli",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Manage the stock of products via the Magento CLI",
     "type": "magento2-module",
     "require": {
